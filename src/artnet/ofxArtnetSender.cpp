@@ -1,5 +1,74 @@
 #include "ofxArtnetSender.h"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <mutex>
+
+// --- Recorder (Void) ----------------------------------------------------------
+// Off unless the app is started with the environment variable
+//   VOID_ARTNET_RECORD=<file>          (optional VOID_ARTNET_RECORD_SECONDS, default 10)
+// Then every packet sent (by any sender, threaded or not) is written to that
+// file for that many seconds, one line each:
+//   <ms since the first packet> <target ip> <universe> <sequence> <length> <data as hex>
+// Used to compare what PixelGate sends before and after a change.
+namespace
+{
+	struct ArtnetRecorder
+	{
+		std::mutex mutex;
+		std::ofstream out;
+		bool on = false;
+		bool started = false;
+		double seconds = 10.0;
+		std::chrono::steady_clock::time_point t0;
+
+		ArtnetRecorder()
+		{
+#ifdef _MSC_VER
+#pragma warning(suppress: 4996)
+#endif
+			const char* path = std::getenv("VOID_ARTNET_RECORD");
+			if (!path || !*path) return;
+#ifdef _MSC_VER
+#pragma warning(suppress: 4996)
+#endif
+			const char* secs = std::getenv("VOID_ARTNET_RECORD_SECONDS");
+			if (secs && *secs) seconds = std::atof(secs);
+			out.open(path, std::ios::out | std::ios::trunc);
+			on = out.is_open();
+			if (on) out << "# void artnet recording v1: ms ip universe sequence length data\n";
+		}
+
+		void record(const std::string& ip, const std::vector<unsigned char>& buffer, int universe, int headerLength)
+		{
+			std::lock_guard<std::mutex> lock(mutex);
+			if (!on) return;
+			auto now = std::chrono::steady_clock::now();
+			if (!started) { t0 = now; started = true; }
+			double ms = std::chrono::duration<double, std::milli>(now - t0).count();
+			if (ms > seconds * 1000.0) { on = false; out.close(); return; }
+			char head[96];
+			int length = (int)buffer.size() - headerLength;
+			std::snprintf(head, sizeof(head), "%.1f %s %d %d %d ", ms, ip.c_str(), universe, (int)buffer[12], length);
+			out << head;
+			static const char* hex = "0123456789abcdef";
+			std::string data;
+			data.reserve(length * 2);
+			for (size_t i = headerLength; i < buffer.size(); i++) { data += hex[buffer[i] >> 4]; data += hex[buffer[i] & 15]; }
+			out << data << "\n";
+			out.flush();
+		}
+	};
+
+	ArtnetRecorder& artnetRecorder()
+	{
+		static ArtnetRecorder recorder;
+		return recorder;
+	}
+}
+
 
 
 ofxArtnetSender::ofxArtnetSender()
@@ -85,5 +154,7 @@ void ofxArtnetSender::sendData(const ofxArtnetMessage& message)
 		std::vector<unsigned char> artnetBuff;
 		createBuffer(message, artnetBuff);
 		udp.Send((const char *)artnetBuff.data(), artnetBuff.size());
+		auto& recorder = artnetRecorder();
+		if (recorder.on) recorder.record(targetIp, artnetBuff, (int)message.getPortAddress(), HEADER_LENGTH);
 	}
 }
