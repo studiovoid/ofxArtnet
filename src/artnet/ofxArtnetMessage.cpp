@@ -1,10 +1,10 @@
 #include "ofxArtnetMessage.h"
 
-ofxArtnetMessage::ofxArtnetMessage() : _data(), _universe(0), _subnet(0), _net(0), _portAddress(0)
+ofxArtnetMessage::ofxArtnetMessage() : _data(), _universe(0), _subnet(0), _net(0), _portAddress(0), _seqNo(0)
 {
 }
 
-ofxArtnetMessage::ofxArtnetMessage(const ofPixels& pix) : _data(), _universe(0), _subnet(0), _net(0), _portAddress(0)
+ofxArtnetMessage::ofxArtnetMessage(const ofPixels& pix) : _data(), _universe(0), _subnet(0), _net(0), _portAddress(0), _seqNo(0)
 {
 	setData(pix);
 }
@@ -21,6 +21,7 @@ ofxArtnetMessage::ofxArtnetMessage(const ofxArtnetMessage& origin)
 , _subnet(origin._subnet)
 , _net(origin._net)
 , _portAddress(origin._portAddress)
+, _seqNo(origin._seqNo)
 {}
 
 ofxArtnetMessage::ofxArtnetMessage(ofxArtnetMessage&& origin)
@@ -29,6 +30,7 @@ ofxArtnetMessage::ofxArtnetMessage(ofxArtnetMessage&& origin)
 , _subnet(origin._subnet)
 , _net(origin._net)
 , _portAddress(origin._portAddress)
+, _seqNo(origin._seqNo)
 {}
 
 ofxArtnetMessage& ofxArtnetMessage::operator = (const ofxArtnetMessage& origin)
@@ -38,6 +40,7 @@ ofxArtnetMessage& ofxArtnetMessage::operator = (const ofxArtnetMessage& origin)
 	this->_subnet = origin._subnet;
 	this->_net = origin._net;
 	this->_portAddress = origin._portAddress;
+	this->_seqNo = origin._seqNo;
 	return *this;
 }
 

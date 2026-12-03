@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <mutex>
+#include <thread>
 
 // --- Recorder (Void) ----------------------------------------------------------
 // Off unless the app is started with the environment variable
@@ -57,8 +58,7 @@ namespace
 			std::string data;
 			data.reserve(length * 2);
 			for (size_t i = headerLength; i < buffer.size(); i++) { data += hex[buffer[i] >> 4]; data += hex[buffer[i] & 15]; }
-			out << data << "\n";
-			out.flush();
+			out << data << "\n";   // buffered: flushing every line slowed the senders down
 		}
 	};
 
@@ -86,8 +86,13 @@ ofxArtnetSender::~ofxArtnetSender()
 {
 	if (isThreadRunning())
 	{
-		waitForThread(true);
+		stopThread();
+		_wake.notify_all();
+		waitForThread(false);
 	}
+	// Send what's still queued (e.g. the black frame an app sends on exit):
+	// the thread is stopped above, so it would otherwise be dropped
+	for (auto& m : _messages) sendData(m);
 	udp.Close();
 	_messages.clear();
 
@@ -104,12 +109,20 @@ void ofxArtnetSender::setup(const std::string& ipAddress, const uint16_t port)
 
 void ofxArtnetSender::threadedFunction()
 {
+	// Wakes as soon as a message is queued and sends it, outside the lock, so
+	// the app never waits for the network and every frame goes out once, when
+	// the app sent it. (It used to sleep a fixed interval and then send
+	// everything queued: frames went out late, in bursts, or twice.)
+	std::vector<ofxArtnetMessage> sending;
 	while (isThreadRunning())
 	{
-		ofSleepMillis(interval);
-		std::unique_lock<std::mutex> lock(mutex);
-		for(auto& m : _messages) sendData(m);
-		_messages.clear();
+		{
+			std::unique_lock<std::mutex> lock(mutex);
+			_wake.wait_for(lock, std::chrono::milliseconds(100), [this] { return !_messages.empty() || !isThreadRunning(); });
+			sending.swap(_messages);
+		}
+		for (auto& m : sending) sendData(m);
+		sending.clear();
 	}
 }
 
@@ -121,8 +134,19 @@ void ofxArtnetSender::sendArtnet(const ofxArtnetMessage& message)
 {
 	if (bThreadEnabled)
 	{
-		std::unique_lock<std::mutex> lock(mutex);
-		_messages.push_back( message );
+		// Queued for the thread, which sends at once. If the thread hasn't got
+		// to a universe yet when a newer frame for it arrives, only the newest
+		// is sent (never a stale frame after a new one).
+		{
+			std::unique_lock<std::mutex> lock(mutex);
+			bool replaced = false;
+			for (auto& m : _messages)
+			{
+				if (m.getPortAddress() == message.getPortAddress()) { m = message; replaced = true; break; }
+			}
+			if (!replaced) _messages.push_back( message );
+		}
+		_wake.notify_one();
 	}
 	else
 	{
@@ -135,7 +159,11 @@ void ofxArtnetSender::createBuffer(const ofxArtnetMessage& message, std::vector<
 {
 	int datasize = message.getSize();
 	allocateArtnetBuffer(data, datasize);
-	createProtocolHeader(data, message.getSequence());
+	// Sequence 0 = sequencing disabled (Art-Net). The sequence number was
+	// never initialised, so packets carried random numbers, which receivers
+	// may use to drop frames as "out of order"; senders here make a new
+	// message every frame, so a running number would mean nothing anyway.
+	createProtocolHeader(data, 0);
 	//universe
 	data[HEADER_LENGTH - 4] = (message.getPortAddress() & 0xff);
 	data[HEADER_LENGTH - 3] = (message.getPortAddress() >> 8);
