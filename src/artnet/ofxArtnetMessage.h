@@ -22,6 +22,11 @@ public:
 
 	void readTo(unsigned char* data);
     void readTo(std::vector<uint8_t> &data);
+
+	inline void oSetPortAddress(unsigned int portAddress)
+	{
+		setPortAddress(portAddress);
+	}
 	
 	inline void setUniverse15(unsigned int universe) { _portAddress = _universe = universe; }
 	inline void setUniverse(unsigned int net, unsigned int subnet, unsigned int universe)
